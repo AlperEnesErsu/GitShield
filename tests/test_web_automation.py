@@ -40,6 +40,7 @@ class InboxGitHub:
     def __init__(self, pulls):
         self.pulls = pulls
         self.reviews = []
+        self.stale_pull_reads = 0
 
     async def list_repos(self, refresh=False):
         return {"login": "me", "repos": [
@@ -47,8 +48,9 @@ class InboxGitHub:
             {"nameWithOwner": "acme/quiet", "isArchived": False, "pullRequests": {"totalCount": 0}},
         ]}
 
-    async def list_pulls(self, owner, repo, state="open"):
+    async def list_pulls(self, owner, repo, state="open", allow_stale=True):
         assert repo == "app", "repos without open PRs must not be queried"
+        self.stale_pull_reads += allow_stale
         return self.pulls
 
     async def get_pull(self, owner, repo, number):
@@ -57,7 +59,7 @@ class InboxGitHub:
     async def list_pull_files(self, owner, repo, number):
         return FILES
 
-    async def open_pulls_detail(self, owner, repo):
+    async def open_pulls_detail(self, owner, repo, allow_stale=True):
         return {}
 
 
@@ -102,6 +104,7 @@ def test_auto_reviewer_reviews_each_head_once(tmp_path, monkeypatch, open_db):
     gh.pulls[0]["head"]["sha"] = "a2"  # new commit pushed
     db.set_repo_settings("acme/app", include_drafts=True)
     assert asyncio.run(watcher.tick()) == 2
+    assert gh.stale_pull_reads == 0, "the watcher must see new head commits, never a stale list"
     assert watcher.last_error is None
 
 def test_auto_review_daily_budget_stops_the_watcher(tmp_path, monkeypatch, open_db):

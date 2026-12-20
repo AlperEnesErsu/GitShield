@@ -89,8 +89,10 @@ class BatchGitHub:
             13: node(13, "feat: new screen", ["src/app.ts"], author="alice", assoc="MEMBER"),
         }
         self.submitted = []
+        self.detail_reads: list[bool] = []
 
-    async def open_pulls_detail(self, owner, repo):
+    async def open_pulls_detail(self, owner, repo, allow_stale=True):
+        self.detail_reads.append(allow_stale)
         return self.nodes
 
     async def get_pull(self, owner, repo, number):
@@ -119,6 +121,7 @@ def test_dependency_batch_enforces_guards(tmp_path, open_db):
     assert by_number[99]["reason"] == "PR açık değil"
     assert gh.submitted == [(10, "APPROVE")]
     assert db.get_review(by_number[10]["review_id"])["status"] == "submitted"
+    assert gh.detail_reads == [False], "approval decisions read CI state fresh, never from a stale cache"
 
     major = asyncio.run(approve_dependency_batch(db, gh, "acme", "app", [11], allow_major=True))
     assert major[0]["status"] == "approved"

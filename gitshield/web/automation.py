@@ -191,7 +191,7 @@ class AutoReviewer:
             for repo_settings in self.db.auto_review_repos():
                 full_name = repo_settings["repo"]
                 owner, name = full_name.split("/", 1)
-                pulls = await self.gh.list_pulls(owner, name)
+                pulls = await self.gh.list_pulls(owner, name, allow_stale=False)
                 latest = self.db.latest_reviews(full_name)
                 for p in pulls:
                     if p.get("draft") and not repo_settings["include_drafts"]:
@@ -241,7 +241,8 @@ async def approve_dependency_batch(store: Database, client: GitHubClient, owner:
     are skipped with a reason.
     """
     full_name = f"{owner}/{repo}"
-    details = await client.open_pulls_detail(owner, repo)
+    # Fresh on purpose: the CI state read here decides whether a PR gets approved.
+    details = await client.open_pulls_detail(owner, repo, allow_stale=False)
     results = []
     for number in numbers:
         node = details.get(number)
