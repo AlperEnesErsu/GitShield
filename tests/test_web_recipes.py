@@ -158,6 +158,8 @@ def test_one_merge_per_round(world):
     ({"ci": None}, None),
     ({"draft": True}, None),
     ({"author": "someone"}, None),
+    ({"author": "renovate"}, None),  # a person may own this name; only an app gets "[bot]"
+    ({"commits": [signed("dependabot")]}, "skipped"),
     ({"title": "Refactor the client"}, None),
 ])
 def test_what_is_never_merged(world, pull, outcome):

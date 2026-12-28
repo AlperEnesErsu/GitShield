@@ -22,7 +22,7 @@ from gitshield.web.ci_diagnosis import diagnose
 from gitshield.web.config import settings
 from gitshield.web.db import Database, now
 from gitshield.web.github import MERGE_METHODS, GitHubClient, GitHubError
-from gitshield.web.insights import BOT_AUTHORS, pr_insights
+from gitshield.web.insights import pr_insights
 from gitshield.web.local_repos import LocalRepoError
 from gitshield.web.poller import Poller
 from gitshield.web.review_diff import build_diff
@@ -33,6 +33,9 @@ log = logging.getLogger(__name__)
 Mode = Literal["dry", "on"]
 EXPECTED_ERRORS = (GitHubError, httpx.HTTPError, LocalRepoError)
 
+# REST logins. Only a GitHub App can have the "[bot]" ending: a person may well be called "renovate", which
+# is why insights.BOT_AUTHORS, made for labels and holding the bare names too, is not used here.
+MERGEABLE_BOTS = {"dependabot[bot]", "renovate[bot]"}
 # Failures with the same outcome on every run: trying again only costs CI minutes.
 DETERMINISTIC_FAILURES = {"missing-secret-file", "node-version", "peer-conflict", "lockfile", "audit", "compile"}
 # GitHub refuses to rerun a workflow later than this after its first run.
@@ -92,7 +95,7 @@ async def _foreign_commit(gh: GitHubClient, owner: str, name: str, number: int) 
     follows from a freely chosen e-mail address), so GitHub must also have verified the signature."""
     commits = await gh.pull_commits(owner, name, number)
     return not commits or any(
-        (c.get("author") or {}).get("login") not in BOT_AUTHORS
+        (c.get("author") or {}).get("login") not in MERGEABLE_BOTS
         or not (c["commit"].get("verification") or {}).get("verified")
         for c in commits)
 
@@ -106,7 +109,7 @@ async def dependency_merge(ctx: Context) -> AsyncIterator[Step]:
         info = pr_insights(details.get(number))
         dep = info["dependency"]
         target = f"#{number}@{sha}"
-        if p["user"]["login"] not in BOT_AUTHORS or not dep or p.get("draft") or ctx.settled(target):
+        if p["user"]["login"] not in MERGEABLE_BOTS or not dep or p.get("draft") or ctx.settled(target):
             continue
 
         def step(kind: Literal["act", "skipped", "waiting"], detail: str, target: str = target,
