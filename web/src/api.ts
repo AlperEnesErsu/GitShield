@@ -285,6 +285,7 @@ export interface Inbox {
   actionable: number;
   errors: { repo: string; error: string }[];
   repos_checked: number;
+  stale?: boolean;
 }
 
 export interface RepoSettings {

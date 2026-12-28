@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Activity, api, LanguageShare, Repo } from "../api";
 import {
@@ -15,7 +15,7 @@ import {
 import { Column, DataTable } from "../components/DataTable";
 import { DraftIcon, IssueIcon, LockIcon, PullIcon, RefreshIcon, RepoIcon, SearchIcon } from "../components/icons";
 import { Badge, ErrorBox, Loading } from "../components/ui";
-import { timeAgo, useAsync } from "../hooks";
+import { timeAgo, useAsync, useRetryWhileStale } from "../hooks";
 import { TodayPanel } from "../components/TodayPanel";
 import { ActivityPanel, weekLabel } from "../components/ActivityPanel";
 
@@ -148,23 +148,8 @@ export function ReposPage() {
     repos.reload();
   };
 
-  // The server answers at once with its last list and refreshes in the background; ask again
-  // shortly to pick up the fresh one. Capped so a failing refresh does not poll forever.
-  const staleRetries = useRef(0);
   const stale = repos.data?.stale === true;
-  useEffect(() => {
-    if (repos.loading) return;
-    if (!stale) {
-      staleRetries.current = 0;
-      return;
-    }
-    if (staleRetries.current >= 4) return;
-    const t = setTimeout(() => {
-      staleRetries.current++;
-      repos.reload();
-    }, 3000);
-    return () => clearTimeout(t);
-  }, [stale, repos.loading, repos.reload]);
+  useRetryWhileStale(stale, repos);
   const [query, setQuery] = useState("");
   const [onlyWithPrs, setOnlyWithPrs] = useState(false);
   const [showArchived, setShowArchived] = useState(false);

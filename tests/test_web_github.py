@@ -173,3 +173,112 @@ def test_merged_pulls_reports_truncation_at_the_page_cap(monkeypatch):
     gh = _merged_client([["2026-03-10T00:00:00Z"]] * 5, calls)
     result = asyncio.run(gh.merged_pulls("acme", "app", "2026-03-01T00:00:00Z"))
     assert len(calls) == 2 and result["truncated"] is True
+
+
+def _counting_client(calls, fail=lambda n: False):
+    def handler(request):
+        calls.append(request.url.path)
+        if fail(len(calls)):
+            return httpx.Response(500, json={"message": "boom"})
+        return httpx.Response(200, json=[{"number": len(calls)}])
+
+    gh = GitHubClient(token="t", base_url="https://api.github.test")
+    gh._client = httpx.AsyncClient(base_url="https://api.github.test", transport=httpx.MockTransport(handler))
+    return gh
+
+
+def _age(gh, key, seconds):
+    stamp, value = gh._read_cache[key]
+    gh._read_cache[key] = (stamp - seconds, value)
+
+
+PULLS_KEY = ("pulls", "acme", "app", "open")
+
+
+def test_expired_read_is_served_stale_and_refreshed_in_background():
+    from gitshield.web.github import READ_TTL_SEC
+    calls = []
+    gh = _counting_client(calls)
+
+    async def scenario():
+        first = await gh.list_pulls("acme", "app")
+        _age(gh, PULLS_KEY, READ_TTL_SEC + 1)
+        stale = await gh.list_pulls("acme", "app")  # answered at once from the old value
+        await gh._inflight[PULLS_KEY]               # the refresh it started
+        fresh = await gh.list_pulls("acme", "app")
+        return first, stale, fresh
+
+    first, stale, fresh = asyncio.run(scenario())
+    assert first == stale == [{"number": 1}]
+    assert fresh == [{"number": 2}]
+    assert len(calls) == 2
+
+
+def test_fresh_read_waits_instead_of_using_a_stale_value():
+    from gitshield.web.github import READ_TTL_SEC
+    calls = []
+    gh = _counting_client(calls)
+
+    async def scenario():
+        await gh.list_pulls("acme", "app")
+        _age(gh, PULLS_KEY, READ_TTL_SEC + 1)
+        return await gh.list_pulls("acme", "app", allow_stale=False)
+
+    assert asyncio.run(scenario()) == [{"number": 2}]
+
+
+def test_too_old_read_is_not_served():
+    from gitshield.web.github import READ_TTL_SEC, STALE_TTL_SEC
+    calls = []
+    gh = _counting_client(calls)
+
+    async def scenario():
+        await gh.list_pulls("acme", "app")
+        _age(gh, PULLS_KEY, READ_TTL_SEC + STALE_TTL_SEC + 1)
+        return await gh.list_pulls("acme", "app")
+
+    assert asyncio.run(scenario()) == [{"number": 2}]
+
+
+def test_concurrent_reads_share_one_fetch():
+    calls = []
+    gh = _counting_client(calls)
+
+    async def scenario():
+        return await asyncio.gather(*(gh.list_pulls("acme", "app") for _ in range(5)))
+
+    assert all(r == [{"number": 1}] for r in asyncio.run(scenario()))
+    assert len(calls) == 1
+
+
+def test_failed_background_refresh_keeps_the_old_value():
+    from gitshield.web.github import READ_TTL_SEC
+    calls = []
+    gh = _counting_client(calls, fail=lambda n: n == 2)
+
+    async def scenario():
+        await gh.list_pulls("acme", "app")
+        _age(gh, PULLS_KEY, READ_TTL_SEC + 1)
+        stale = await gh.list_pulls("acme", "app")
+        await asyncio.wait([gh._inflight[PULLS_KEY]])
+        return stale, gh._read_cache[PULLS_KEY][1]
+
+    stale, kept = asyncio.run(scenario())
+    assert stale == kept == [{"number": 1}]
+
+
+def test_write_during_refresh_does_not_store_the_older_read():
+    from gitshield.web.github import READ_TTL_SEC
+    calls = []
+    gh = _counting_client(calls)
+
+    async def scenario():
+        await gh.list_pulls("acme", "app")
+        _age(gh, PULLS_KEY, READ_TTL_SEC + 1)
+        await gh.list_pulls("acme", "app")  # starts a background refresh
+        task = gh._inflight[PULLS_KEY]
+        gh.invalidate("acme", "app")        # GitShield wrote to the repo meanwhile
+        await task
+        return PULLS_KEY in gh._read_cache
+
+    assert asyncio.run(scenario()) is False, "a read that began before the write must not be cached"

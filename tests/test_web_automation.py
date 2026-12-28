@@ -40,6 +40,11 @@ class InboxGitHub:
     def __init__(self, pulls):
         self.pulls = pulls
         self.reviews = []
+        self.stale_pull_reads = 0
+        self.stale_repos = False
+
+    def repos_stale(self):
+        return self.stale_repos
 
     async def list_repos(self, refresh=False):
         return {"login": "me", "repos": [
@@ -47,8 +52,9 @@ class InboxGitHub:
             {"nameWithOwner": "acme/quiet", "isArchived": False, "pullRequests": {"totalCount": 0}},
         ]}
 
-    async def list_pulls(self, owner, repo, state="open"):
+    async def list_pulls(self, owner, repo, state="open", allow_stale=True):
         assert repo == "app", "repos without open PRs must not be queried"
+        self.stale_pull_reads += allow_stale
         return self.pulls
 
     async def get_pull(self, owner, repo, number):
@@ -57,7 +63,7 @@ class InboxGitHub:
     async def list_pull_files(self, owner, repo, number):
         return FILES
 
-    async def open_pulls_detail(self, owner, repo):
+    async def open_pulls_detail(self, owner, repo, allow_stale=True):
         return {}
 
 
@@ -86,6 +92,24 @@ def test_inbox_orders_by_urgency(tmp_path, open_db):
     assert inbox["actionable"] == 3 and inbox["repos_checked"] == 1
 
 
+def test_inbox_built_from_an_older_repo_list_is_marked_stale(tmp_path, open_db):
+    class RefreshingGitHub(InboxGitHub):
+        async def list_pulls(self, owner, repo, state="open", allow_stale=True):
+            # The background refresh finishes while the pull requests are being read.
+            self.stale_repos = False
+            return await super().list_pulls(owner, repo, state, allow_stale)
+
+    db = open_db(tmp_path / "t.db")
+    gh = RefreshingGitHub([make_pull(1, "a")])
+    gh.stale_repos = True
+
+    first = asyncio.run(build_inbox(db, gh))
+    second = asyncio.run(build_inbox(db, gh))
+
+    assert first["stale"] is True, "the repos to check came from the older list"
+    assert second["stale"] is False
+
+
 def test_auto_reviewer_reviews_each_head_once(tmp_path, monkeypatch, open_db):
     monkeypatch.setattr(automation, "get_provider", lambda db: None)
     db = open_db(tmp_path / "t.db")
@@ -102,6 +126,7 @@ def test_auto_reviewer_reviews_each_head_once(tmp_path, monkeypatch, open_db):
     gh.pulls[0]["head"]["sha"] = "a2"  # new commit pushed
     db.set_repo_settings("acme/app", include_drafts=True)
     assert asyncio.run(watcher.tick()) == 2
+    assert gh.stale_pull_reads == 0, "the watcher must see new head commits, never a stale list"
     assert watcher.last_error is None
 
 def test_auto_review_daily_budget_stops_the_watcher(tmp_path, monkeypatch, open_db):

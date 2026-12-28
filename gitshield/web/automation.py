@@ -54,6 +54,9 @@ def classify(p: dict[str, Any], review: dict[str, Any] | None) -> str:
 async def build_inbox(db: Database, gh: GitHubClient) -> dict[str, Any]:
     """Everything that needs the user's attention across all repositories, most urgent first."""
     repos = (await gh.list_repos())["repos"]
+    # Read now, not at the end: the background refresh may finish while the pulls are loading,
+    # but this answer is still built from the older list. The UI asks again shortly when True.
+    stale = gh.repos_stale()
     active = [r["nameWithOwner"] for r in repos if r["pullRequests"]["totalCount"] and not r["isArchived"]]
     sem = asyncio.Semaphore(MAX_CONCURRENT_REPOS)
 
@@ -101,7 +104,7 @@ async def build_inbox(db: Database, gh: GitHubClient) -> dict[str, Any]:
     if actionable == 0 and not errors and active:
         db.grant_achievement("marker:inbox-zero")
     return {"items": items, "counts": counts, "actionable": actionable, "errors": errors,
-            "repos_checked": len(active)}
+            "repos_checked": len(active), "stale": stale}
 
 
 class AutoReviewer:
@@ -191,7 +194,7 @@ class AutoReviewer:
             for repo_settings in self.db.auto_review_repos():
                 full_name = repo_settings["repo"]
                 owner, name = full_name.split("/", 1)
-                pulls = await self.gh.list_pulls(owner, name)
+                pulls = await self.gh.list_pulls(owner, name, allow_stale=False)
                 latest = self.db.latest_reviews(full_name)
                 for p in pulls:
                     if p.get("draft") and not repo_settings["include_drafts"]:
@@ -241,7 +244,8 @@ async def approve_dependency_batch(store: Database, client: GitHubClient, owner:
     are skipped with a reason.
     """
     full_name = f"{owner}/{repo}"
-    details = await client.open_pulls_detail(owner, repo)
+    # Fresh on purpose: the CI state read here decides whether a PR gets approved.
+    details = await client.open_pulls_detail(owner, repo, allow_stale=False)
     results = []
     for number in numbers:
         node = details.get(number)

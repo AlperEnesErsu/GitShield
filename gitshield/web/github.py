@@ -119,6 +119,9 @@ MAX_REPO_PAGES = 10
 MAX_PR_FILES = 300
 REPO_CACHE_TTL_SEC = 60
 READ_TTL_SEC = 30
+# After READ_TTL_SEC an entry is still answered at once for this long while a background
+# request refreshes it; past it the caller waits for GitHub again.
+STALE_TTL_SEC = 300
 VIEWER_TTL_SEC = 300
 # Weekly commit counts change slowly and GitHub computes them on demand.
 PARTICIPATION_TTL_SEC = 600
@@ -199,19 +202,56 @@ class GitHubClient:
         self.on_repos: Callable[[dict[str, Any]], None] | None = None
         # Short-lived cache for reads that several pages repeat (inbox, repo page, metrics).
         self._read_cache: dict[tuple, tuple[float, Any]] = {}
+        # One running fetch per key, shared by every caller that needs it meanwhile.
+        self._inflight: dict[tuple, asyncio.Task[Any]] = {}
 
-    async def _cached(self, key: tuple, ttl: float, load: Callable[[], Awaitable[Any]]) -> Any:
+    async def _cached(self, key: tuple, ttl: float, load: Callable[[], Awaitable[Any]],
+                      stale_ttl: float = 0.0) -> Any:
+        """Cached read. Within ``ttl`` the cached value is returned. For ``stale_ttl`` after
+        that it is still returned at once while a background fetch replaces it (stale while
+        revalidate); later, or with nothing cached, the caller waits. Concurrent callers of
+        one key share a single fetch."""
         hit = self._read_cache.get(key)
-        if hit and time.monotonic() - hit[0] < ttl:
-            return hit[1]
-        value = await load()
-        self._read_cache[key] = (time.monotonic(), value)
-        return value
+        if hit:
+            age = time.monotonic() - hit[0]
+            if age < ttl:
+                return hit[1]
+            if age < ttl + stale_ttl:
+                self._refresh(key, load)
+                return hit[1]
+        # shield: one caller going away must not cancel the fetch the others are waiting on.
+        return await asyncio.shield(self._refresh(key, load))
+
+    def _refresh(self, key: tuple, load: Callable[[], Awaitable[Any]]) -> "asyncio.Task[Any]":
+        task = self._inflight.get(key)
+        if task is not None and not task.done():
+            return task
+
+        async def run() -> Any:
+            value = await load()
+            # A write that invalidated the key meanwhile dropped this task: do not store a
+            # value read before that write.
+            if self._inflight.get(key) is task:
+                self._read_cache[key] = (time.monotonic(), value)
+            return value
+
+        def done(t: "asyncio.Task[Any]") -> None:
+            if self._inflight.get(key) is t:
+                del self._inflight[key]
+            if not t.cancelled():
+                t.exception()  # a failed background refresh keeps the old value; mark it seen
+
+        task = asyncio.create_task(run())
+        self._inflight[key] = task
+        task.add_done_callback(done)
+        return task
 
     def invalidate(self, owner: str, repo: str) -> None:
         """Drop cached reads of one repository (after GitShield itself changed something there)."""
         for key in [k for k in self._read_cache if k[1:3] == (owner, repo)]:
             del self._read_cache[key]
+        for key in [k for k in self._inflight if k[1:3] == (owner, repo)]:
+            del self._inflight[key]
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -328,15 +368,18 @@ class GitHubClient:
 
     async def repo_overview(self, owner: str, repo: str) -> dict[str, Any]:
         data = await self._cached(("overview", owner, repo), READ_TTL_SEC, lambda: self._graphql(
-            REPO_OVERVIEW_QUERY, {"owner": owner, "name": repo}))
+            REPO_OVERVIEW_QUERY, {"owner": owner, "name": repo}), STALE_TTL_SEC)
         if not data.get("repository"):
             raise GitHubError(404, f"{owner}/{repo} not found")
         return data["repository"]
 
-    async def open_pulls_detail(self, owner: str, repo: str) -> dict[int, dict[str, Any]]:
-        """Size, files, author association and CI rollup for every open PR, keyed by number."""
+    async def open_pulls_detail(self, owner: str, repo: str,
+                                allow_stale: bool = True) -> dict[int, dict[str, Any]]:
+        """Size, files, author association and CI rollup for every open PR, keyed by number.
+        ``allow_stale=False`` for decisions that act on the answer (approving on green CI)."""
         data = await self._cached(("detail", owner, repo), READ_TTL_SEC, lambda: self._graphql(
-            OPEN_PULLS_DETAIL_QUERY, {"owner": owner, "name": repo}))
+            OPEN_PULLS_DETAIL_QUERY, {"owner": owner, "name": repo}),
+            STALE_TTL_SEC if allow_stale else 0.0)
         nodes = ((data.get("repository") or {}).get("pullRequests") or {}).get("nodes", [])
         return {n["number"]: n for n in nodes}
 
@@ -364,7 +407,7 @@ class GitHubClient:
                 cursor = info["endCursor"]
             return {"nodes": nodes, "truncated": True}
 
-        return await self._cached(("merged", owner, repo, since), READ_TTL_SEC, load)
+        return await self._cached(("merged", owner, repo, since), READ_TTL_SEC, load, STALE_TTL_SEC)
 
     async def participation(self, owner: str, repo: str) -> dict[str, list[int]] | None:
         """Weekly commit counts for the last 52 weeks; None while GitHub is still computing them."""
@@ -380,9 +423,12 @@ class GitHubClient:
 
     # ---- Pull requests ---------------------------------------------------------
 
-    async def list_pulls(self, owner: str, repo: str, state: str = "open") -> list[dict[str, Any]]:
+    async def list_pulls(self, owner: str, repo: str, state: str = "open",
+                         allow_stale: bool = True) -> list[dict[str, Any]]:
+        """``allow_stale=False`` where a new head commit must not be missed (the auto-reviewer)."""
         return await self._cached(("pulls", owner, repo, state), READ_TTL_SEC, lambda: self._paginate(
-            f"/repos/{owner}/{repo}/pulls", {"state": state, "sort": "updated", "direction": "desc"}, 3))
+            f"/repos/{owner}/{repo}/pulls", {"state": state, "sort": "updated", "direction": "desc"}, 3),
+            STALE_TTL_SEC if allow_stale else 0.0)
 
     async def get_pull(self, owner: str, repo: str, number: int) -> dict[str, Any]:
         resp = await self._request("GET", f"/repos/{owner}/{repo}/pulls/{number}")

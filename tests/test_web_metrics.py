@@ -47,7 +47,7 @@ class MetricsGitHub:
             {"number": 3, "title": "old", "createdAt": iso(24 * 90), "mergedAt": iso(24 * 80), "author": {"login": "x"}},
         ]}
 
-    async def list_pulls(self, owner, repo, state="open"):
+    async def list_pulls(self, owner, repo, state="open", allow_stale=True):
         def pr(n, age_h, draft=False):
             return {"number": n, "title": f"PR {n}", "draft": draft, "user": {"login": "dev"},
                     "created_at": iso(age_h), "updated_at": iso(1)}
@@ -95,7 +95,7 @@ def test_percentile():
     assert percentile([], 0.5) is None
 
 class PullWithoutTimestampGitHub(MetricsGitHub):
-    async def list_pulls(self, owner, repo, state="open"):
+    async def list_pulls(self, owner, repo, state="open", allow_stale=True):
         pulls = await super().list_pulls(owner, repo, state)
         pulls[0]["created_at"] = None  # seen in the wild for some API responses
         return pulls
