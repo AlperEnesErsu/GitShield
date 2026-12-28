@@ -163,6 +163,9 @@ query($owner: String!, $name: String!, $cursor: String) {
 # Upper bound per repository and window: 10 pages of 100 merged PRs.
 MAX_MERGED_PAGES = 10
 
+# In the order GitShield prefers them, with the repository field that says each one is allowed.
+MERGE_METHODS = {"squash": "allow_squash_merge", "merge": "allow_merge_commit", "rebase": "allow_rebase_merge"}
+
 
 def rate_limit_message(resp: httpx.Response) -> str | None:
     """A readable message when GitHub refused the request because of a rate limit, else None."""
@@ -451,6 +454,9 @@ class GitHubClient:
         resp = await self._request("GET", f"/repos/{owner}/{repo}/pulls/{number}")
         return resp.json()
 
+    async def pull_commits(self, owner: str, repo: str, number: int) -> list[dict[str, Any]]:
+        return await self._paginate(f"/repos/{owner}/{repo}/pulls/{number}/commits", {}, 3)
+
     async def list_pull_files(self, owner: str, repo: str, number: int) -> list[dict[str, Any]]:
         return await self._paginate(
             f"/repos/{owner}/{repo}/pulls/{number}/files", {}, max_pages=MAX_PR_FILES // 100
@@ -515,6 +521,10 @@ class GitHubClient:
 
     async def rerun_job(self, owner: str, repo: str, job_id: int) -> None:
         await self._request("POST", f"/repos/{owner}/{repo}/actions/jobs/{job_id}/rerun")
+        self.invalidate(owner, repo)
+
+    async def rerun_failed_jobs(self, owner: str, repo: str, run_id: int) -> None:
+        await self._request("POST", f"/repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs")
         self.invalidate(owner, repo)
 
     # ---- Contents, branches & PR creation (fix PRs) ----------------------------------

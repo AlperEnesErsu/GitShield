@@ -11,6 +11,7 @@ import { NotFoundPage } from "./components/ErrorBoundary";
 const PullPage = lazy(() => import("./pages/PullPage").then((m) => ({ default: m.PullPage })));
 const InboxPage = lazy(() => import("./pages/InboxPage").then((m) => ({ default: m.InboxPage })));
 const TriagePage = lazy(() => import("./pages/TriagePage").then((m) => ({ default: m.TriagePage })));
+const FlowPage = lazy(() => import("./pages/FlowPage").then((m) => ({ default: m.FlowPage })));
 const ActivityPage = lazy(() => import("./pages/ActivityPage").then((m) => ({ default: m.ActivityPage })));
 const MetricsPage = lazy(() => import("./pages/MetricsPage").then((m) => ({ default: m.MetricsPage })));
 const AchievementsPage = lazy(() =>
@@ -24,6 +25,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
       <Routes>
         <Route element={<App />}>
           <Route index element={<ReposPage />} />
+          <Route path="flow" element={<FlowPage />} />
           <Route path="inbox" element={<InboxPage />} />
           <Route path="triage" element={<TriagePage />} />
           <Route path="activity" element={<ActivityPage />} />

@@ -117,22 +117,42 @@ def find_clone(root: Path, name: str) -> Path:
     raise LocalRepoError(f"{name} klasörü bulunamadı.")
 
 
+def clones_of(root: Path, repos: set[str]) -> list[tuple[str, Path]]:
+    """(lower-case full name, folder) of the clones that belong to ``repos`` (lower-case full names)."""
+    def name(folder: Path) -> str:
+        return (github_name(_git(folder, "config", "--get", "remote.origin.url").stdout) or "").lower()
+
+    folders = clones(root)
+    with ThreadPoolExecutor(WORKERS) as pool:
+        return [(n, f) for n, f in zip(pool.map(name, folders), folders, strict=True) if n in repos]
+
+
+def fetch(folder: Path) -> dict[str, Any]:
+    """Ask GitHub what is new, then read the clone. Only remote-tracking refs change, never files."""
+    try:
+        result = _git(folder, "fetch", "--quiet", "origin", timeout=NETWORK_TIMEOUT_SEC)
+        if result.returncode:
+            raise LocalRepoError(_reason(result))
+    except LocalRepoError as e:
+        return {**read_clone(folder), "error": str(e)}
+    return read_clone(folder)
+
+
 def fetch_all(root: Path, repos: set[str]) -> list[dict[str, Any]]:
     """Fetch the clones of ``repos`` (lower-case full names), then read every clone again."""
-    def fetch(folder: Path) -> dict[str, Any]:
+    def one(folder: Path) -> dict[str, Any]:
         info = read_clone(folder)
-        if (info["repo"] or "").lower() not in repos:
-            return info
-        try:
-            result = _git(folder, "fetch", "--quiet", "origin", timeout=NETWORK_TIMEOUT_SEC)
-            if result.returncode:
-                raise LocalRepoError(_reason(result))
-        except LocalRepoError as e:
-            return {**info, "error": str(e)}
-        return read_clone(folder)
+        return fetch(folder) if (info["repo"] or "").lower() in repos else info
 
     with ThreadPoolExecutor(WORKERS) as pool:
-        return list(pool.map(fetch, clones(root)))
+        return list(pool.map(one, clones(root)))
+
+
+def upstream_sha(folder: Path) -> str:
+    result = _git(folder, "rev-parse", "@{upstream}")
+    if result.returncode:
+        raise LocalRepoError(_reason(result))
+    return result.stdout.strip()
 
 
 def pull(folder: Path) -> dict[str, Any]:

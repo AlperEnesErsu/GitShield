@@ -13,6 +13,7 @@ from gitshield.web.automation import AutoReviewer
 from gitshield.web.config import settings
 from gitshield.web.db import Database
 from gitshield.web.github import GitHubClient, GitHubError
+from gitshield.web.recipes import RecipeRunner
 from gitshield.web.routes import (
     activity,
     automation,
@@ -20,6 +21,7 @@ from gitshield.web.routes import (
     dependency_batch,
     draft_issues,
     fix_prs,
+    flow,
     gamification,
     issues,
     local,
@@ -66,11 +68,15 @@ class HashedAssets(StaticFiles):
 async def lifespan(app: FastAPI):
     app.state.db = Database(settings.db_path)
     app.state.db.fail_interrupted_reviews()
+    app.state.db.fail_interrupted_recipes()
     app.state.gh = GitHubClient()
     _restore_repo_cache(app.state.db, app.state.gh)
     app.state.watcher = AutoReviewer(app.state.db, app.state.gh, settings.auto_review_interval)
     app.state.watcher.start()
+    app.state.recipes = RecipeRunner(app.state.db, app.state.gh, settings.auto_review_interval)
+    app.state.recipes.start()
     yield
+    await app.state.recipes.stop()
     await app.state.watcher.stop()
     await app.state.gh.aclose()
     app.state.db.close()
@@ -108,6 +114,7 @@ app.include_router(issues.router)
 app.include_router(manage.router)
 app.include_router(local.router)
 app.include_router(pulse.router)
+app.include_router(flow.router)
 
 
 # ---- Frontend -------------------------------------------------------------------------
