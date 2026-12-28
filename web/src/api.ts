@@ -367,6 +367,69 @@ export interface RepoSettings {
   include_drafts: boolean;
 }
 
+export type FlowStage = "opened" | "ci" | "review" | "approve" | "merged";
+export type RecipeKey = "ci_retry" | "dependency_merge" | "local_update";
+export type RecipeMode = "off" | "dry" | "on";
+export type RecipeOutcome = "waiting" | "skipped" | "would" | "running" | "done" | "failed";
+
+export interface FlowCard {
+  repo: string;
+  number: number;
+  title: string;
+  author: string;
+  created_at: string;
+  draft: boolean;
+  review: InboxKind | "done";
+  ci: "success" | "failure" | "pending" | "none";
+  ci_blame: string | null;
+  dependency: boolean;
+  /** What a recipe last said about this exact commit. */
+  recipe: { recipe: RecipeKey; mode: "dry" | "on"; outcome: RecipeOutcome; detail: string } | null;
+}
+
+export interface FlowMerged {
+  repo: string;
+  number: number;
+  title: string;
+  author: string;
+  created_at: string;
+  merged_at: string;
+  automatic: boolean;
+}
+
+export interface FlowEvent {
+  id: number;
+  repo: string;
+  recipe: RecipeKey;
+  mode: "dry" | "on";
+  outcome: RecipeOutcome;
+  pr_number: number | null;
+  title: string;
+  detail: string;
+  at: string;
+}
+
+export interface Flow {
+  days: number;
+  stages: Record<Exclude<FlowStage, "merged">, FlowCard[]> & { merged: FlowMerged[] };
+  errors: { repo: string; error: string }[];
+  stale: boolean;
+  /** Repositories where a recipe can act. */
+  repos: string[];
+  recipes: Partial<Record<RecipeKey, Record<string, "dry" | "on">>>;
+  auto_review: string[];
+  events: FlowEvent[];
+  local_enabled: boolean;
+  runner: {
+    enabled: boolean;
+    interval_sec: number;
+    busy: boolean;
+    last_run_at: string | null;
+    next_run_in_sec: number | null;
+    errors: { repo: string; recipe: RecipeKey; error: string }[];
+  };
+}
+
 export interface Automation {
   enabled: boolean;
   interval_sec: number;
@@ -611,6 +674,9 @@ export const api = {
   dependencyBatch: (repo: string, numbers: number[], allowMajor = false) =>
     request<{ results: BatchResult[] }>("POST", `${repoPath(repo)}/dependency-batch`,
       { numbers, allow_major: allowMajor }),
+  flow: () => request<Flow>("GET", "/flow"),
+  setRecipe: (repo: string, recipe: RecipeKey, mode: RecipeMode) =>
+    request<{ repo: string; recipe: RecipeKey; mode: RecipeMode }>("PUT", `${repoPath(repo)}/recipes/${recipe}`, { mode }),
   automation: () => request<Automation>("GET", "/automation"),
   runAutomation: () => request<Automation>("POST", "/automation/run"),
   repoSettings: (repo: string) => request<RepoSettings>("GET", `${repoPath(repo)}/settings`),

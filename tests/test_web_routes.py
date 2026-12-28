@@ -6,6 +6,7 @@ EXPECTED = {
     ("DELETE", "/api/memory/{memory_id}"),
     ("GET", "/api/activity"),
     ("GET", "/api/automation"),
+    ("GET", "/api/flow"),
     ("GET", "/api/gamification"),
     ("GET", "/api/inbox"),
     ("GET", "/api/local"),
@@ -52,6 +53,7 @@ EXPECTED = {
     ("POST", "/api/repos/{owner}/{repo}/pulls/{number}/reviews"),
     ("POST", "/api/reviews/{review_id}/submit"),
     ("PUT", "/api/gamification/goal"),
+    ("PUT", "/api/repos/{owner}/{repo}/recipes/{recipe}"),
     ("PUT", "/api/repos/{owner}/{repo}/settings"),
 }
 

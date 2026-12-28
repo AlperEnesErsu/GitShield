@@ -53,6 +53,7 @@ function Shell() {
           </Link>
           <nav className="topnav">
             <NavLink to="/" end>Projeler</NavLink>
+            <NavLink to="/flow">Akış</NavLink>
             <InboxLink />
             <NavLink to="/activity">Aktivite</NavLink>
             <NavLink to="/metrics">Metrikler</NavLink>

@@ -65,6 +65,7 @@ export function CommandPalette({ setTheme }: { setTheme: (t: ThemePref) => void 
       { id: "p-home", group: "Sayfalar", title: "Projeler", icon: "🏠", keywords: "genel bakış repo pano", run: go("/") },
       { id: "p-inbox", group: "Sayfalar", title: "Bekleyenler", icon: "📥",
         hint: inbox.data ? `${inbox.data.actionable} iş` : undefined, run: go("/inbox") },
+      { id: "p-flow", group: "Sayfalar", title: "Akış", icon: "↦", keywords: "otomasyon pipeline ci merge birleştir", run: go("/flow") },
       { id: "p-triage", group: "Sayfalar", title: "Hızlı mod", icon: "⌨️", keywords: "triage onay klavye", run: go("/triage") },
       { id: "p-activity", group: "Sayfalar", title: "Aktivite", icon: "📈", keywords: "katkı takvim commit dil", run: go("/activity") },
       { id: "p-metrics", group: "Sayfalar", title: "Metrikler", icon: "📊", keywords: "süre sla merge", run: go("/metrics") },

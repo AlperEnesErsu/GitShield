@@ -122,6 +122,31 @@ CREATE TABLE IF NOT EXISTS repo_settings (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS repo_recipes (
+    repo TEXT NOT NULL,
+    recipe TEXT NOT NULL,
+    mode TEXT NOT NULL CHECK (mode IN ('dry', 'on')),   -- no row: off
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (repo, recipe)
+);
+
+-- What the recipes did, or in dry mode would have done. The unique key makes every action happen
+-- at most once per target; a target names a state (e.g. #12@<head sha>), so new commits count anew.
+CREATE TABLE IF NOT EXISTS recipe_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    repo TEXT NOT NULL,
+    recipe TEXT NOT NULL,
+    target TEXT NOT NULL,
+    mode TEXT NOT NULL CHECK (mode IN ('dry', 'on')),
+    outcome TEXT NOT NULL CHECK (outcome IN ('waiting', 'skipped', 'would', 'running', 'done', 'failed')),
+    pr_number INTEGER,
+    title TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    at TEXT NOT NULL,
+    UNIQUE (repo, recipe, target, mode)
+);
+CREATE INDEX IF NOT EXISTS idx_recipe_events_at ON recipe_events(at);
+
 CREATE TABLE IF NOT EXISTS llm_calls (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at TEXT NOT NULL          -- one row per LLM request; pruned after 24 hours
@@ -375,6 +400,67 @@ class Database:
     def auto_review_repos(self) -> list[dict[str, Any]]:
         rows = self._exec("SELECT repo FROM repo_settings WHERE auto_review = 1 ORDER BY repo").fetchall()
         return [self.get_repo_settings(r["repo"]) for r in rows]
+
+    # ---- Recipes (see gitshield.web.recipes) -------------------------------------
+
+    def recipe_modes(self) -> dict[str, dict[str, str]]:
+        """recipe -> {repo: mode}; repositories where a recipe is off are left out."""
+        modes: dict[str, dict[str, str]] = {}
+        for r in self._exec("SELECT repo, recipe, mode FROM repo_recipes ORDER BY repo").fetchall():
+            modes.setdefault(r["recipe"], {})[r["repo"]] = r["mode"]
+        return modes
+
+    def recipe_mode(self, repo: str, recipe: str) -> str:
+        row = self._exec("SELECT mode FROM repo_recipes WHERE repo = ? AND recipe = ?", (repo, recipe)).fetchone()
+        return row["mode"] if row else "off"
+
+    def set_recipe_mode(self, repo: str, recipe: str, mode: str) -> None:
+        if mode == "off":
+            self._exec("DELETE FROM repo_recipes WHERE repo = ? AND recipe = ?", (repo, recipe))
+            return
+        self._exec("INSERT INTO repo_recipes (repo, recipe, mode, updated_at) VALUES (?, ?, ?, ?)"
+                   " ON CONFLICT(repo, recipe) DO UPDATE SET mode = excluded.mode, updated_at = excluded.updated_at",
+                   (repo, recipe, mode, now()))
+
+    def recipe_event_settled(self, repo: str, recipe: str, target: str, mode: str) -> bool:
+        """Whether this target needs no further look; one that only waits is looked at again."""
+        return self._exec("SELECT 1 FROM recipe_events WHERE repo = ? AND recipe = ? AND target = ? AND mode = ?"
+                          " AND outcome != 'waiting'", (repo, recipe, target, mode)).fetchone() is not None
+
+    def record_recipe_event(self, repo: str, recipe: str, target: str, mode: str, outcome: str,
+                            title: str, detail: str = "", pr_number: int | None = None) -> bool:
+        """Store the event, or replace the one that was waiting. False when the target was already
+        settled, or when nothing changed: the caller must not act then."""
+        cur = self._exec(
+            "INSERT INTO recipe_events (repo, recipe, target, mode, outcome, pr_number, title, detail, at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            " ON CONFLICT(repo, recipe, target, mode) DO UPDATE SET outcome = excluded.outcome,"
+            " title = excluded.title, detail = excluded.detail, at = excluded.at"
+            " WHERE recipe_events.outcome = 'waiting'"
+            " AND (excluded.outcome != 'waiting' OR excluded.detail != recipe_events.detail)",
+            (repo, recipe, target, mode, outcome, pr_number, title, detail, now()))
+        return cur.rowcount > 0
+
+    def finish_recipe_event(self, repo: str, recipe: str, target: str, outcome: str, detail: str) -> None:
+        self._exec("UPDATE recipe_events SET outcome = ?, detail = ?, at = ? WHERE repo = ? AND recipe = ?"
+                   " AND target = ? AND mode = 'on' AND outcome = 'running'",
+                   (outcome, detail, now(), repo, recipe, target))
+
+    def recipe_events(self, limit: int = 30) -> list[dict[str, Any]]:
+        return [dict(r) for r in self._exec(
+            "SELECT * FROM recipe_events ORDER BY at DESC, id DESC LIMIT ?", (limit,)).fetchall()]
+
+    def recipe_merges(self, since_iso: str) -> set[tuple[str, int]]:
+        """(repo, number) of the pull requests a recipe merged."""
+        return {(r["repo"], r["pr_number"]) for r in self._exec(
+            "SELECT repo, pr_number FROM recipe_events WHERE recipe = 'dependency_merge' AND outcome = 'done'"
+            " AND at >= ?", (since_iso,)).fetchall()}
+
+    def fail_interrupted_recipes(self) -> None:
+        """On startup: the app closed during these actions, so nobody knows whether they went through."""
+        self._exec("UPDATE recipe_events SET outcome = 'failed', at = ?, detail ="
+                   " 'GitShield bu sırada kapandı. İşlem tamamlanmış olabilir, GitHub''dan kontrol et.'"
+                   " WHERE outcome = 'running'", (now(),))
 
     # ---- Follow-ups (did the previous review's comments get fixed?) -------------
 

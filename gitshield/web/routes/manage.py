@@ -6,12 +6,10 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from gitshield.web.github import GitHubError
+from gitshield.web.github import MERGE_METHODS, GitHubError
 from gitshield.web.routes.deps import gh
 
 router = APIRouter()
-
-MERGE_METHODS = {"squash": "allow_squash_merge", "merge": "allow_merge_commit", "rebase": "allow_rebase_merge"}
 
 
 class MergeBody(BaseModel):

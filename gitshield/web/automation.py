@@ -9,6 +9,7 @@ from gitshield.web.db import Database, hours_ago, now
 from gitshield.web.github import GitHubClient, GitHubError
 from gitshield.web.insights import pr_insights
 from gitshield.web.llm import get_provider
+from gitshield.web.poller import Poller
 from gitshield.web.review import begin_review, run_review, submit_review
 
 log = logging.getLogger(__name__)
@@ -51,12 +52,9 @@ def classify(p: dict[str, Any], review: dict[str, Any] | None) -> str:
     return "approve" if review["status"] == "ready" else "done"
 
 
-async def build_inbox(db: Database, gh: GitHubClient) -> dict[str, Any]:
-    """Everything that needs the user's attention across all repositories, most urgent first."""
-    repos = (await gh.list_repos())["repos"]
-    # Read now, not at the end: the background refresh may finish while the pulls are loading,
-    # but this answer is still built from the older list. The UI asks again shortly when True.
-    stale = gh.repos_stale()
+async def load_open_pulls(gh: GitHubClient, repos: list[dict[str, Any]]) -> list[tuple[
+        str, list[dict[str, Any]], dict[int, dict[str, Any]], str | None]]:
+    """(repo, pulls, details by number, error) for every active repository with open pull requests."""
     active = [r["nameWithOwner"] for r in repos if r["pullRequests"]["totalCount"] and not r["isArchived"]]
     sem = asyncio.Semaphore(MAX_CONCURRENT_REPOS)
 
@@ -70,7 +68,16 @@ async def build_inbox(db: Database, gh: GitHubClient) -> dict[str, Any]:
             except GitHubError as e:
                 return full_name, [], {}, e.message
 
-    results = await asyncio.gather(*(pulls_for(r) for r in active))
+    return await asyncio.gather(*(pulls_for(r) for r in active))
+
+
+async def build_inbox(db: Database, gh: GitHubClient) -> dict[str, Any]:
+    """Everything that needs the user's attention across all repositories, most urgent first."""
+    repos = (await gh.list_repos())["repos"]
+    # Read now, not at the end: the background refresh may finish while the pulls are loading,
+    # but this answer is still built from the older list. The UI asks again shortly when True.
+    stale = gh.repos_stale()
+    results = await load_open_pulls(gh, repos)
     items: list[dict[str, Any]] = []
     errors = []
     for full_name, pulls, details, error in results:
@@ -101,32 +108,25 @@ async def build_inbox(db: Database, gh: GitHubClient) -> dict[str, Any]:
     for i in items:
         counts[i["kind"]] = counts.get(i["kind"], 0) + 1
     actionable = sum(n for k, n in counts.items() if k != "running")
-    if actionable == 0 and not errors and active:
+    if actionable == 0 and not errors and results:
         db.grant_achievement("marker:inbox-zero")
     return {"items": items, "counts": counts, "actionable": actionable, "errors": errors,
-            "repos_checked": len(active), "stale": stale}
+            "repos_checked": len(results), "stale": stale}
 
 
-class AutoReviewer:
+class AutoReviewer(Poller):
     """Polls opted-in repositories and reviews PRs whose head commit has not been reviewed yet."""
 
     def __init__(self, db: Database, gh: GitHubClient, interval_sec: int):
+        super().__init__(interval_sec)
         self.db = db
         self.gh = gh
-        self.interval = interval_sec
-        self._wake = asyncio.Event()
-        self._task: asyncio.Task | None = None
         self.busy = False
         self.current: str | None = None
         self.last_run_at: str | None = None
-        self.next_run_at: float | None = None
         self.last_error: str | None = None
         self.started_reviews = 0
         self._inflight: set[str] = set()
-
-    @property
-    def enabled(self) -> bool:
-        return self.interval > 0
 
     def auto_reviews_today(self) -> int:
         """Automatic reviews started in the last 24 hours (the DB is the source of truth)."""
@@ -139,50 +139,20 @@ class AutoReviewer:
             return None
         return max(0, cap - self.auto_reviews_today())
 
-    def start(self) -> None:
-        if self.enabled and not self._task:
-            self._task = asyncio.create_task(self._loop())
-
-    async def stop(self) -> None:
-        if self._task:
-            self._task.cancel()
-            try:
-                await self._task
-            except asyncio.CancelledError:
-                pass
-
-    def trigger(self) -> None:
-        self._wake.set()
-
     def status(self) -> dict[str, Any]:
-        loop = asyncio.get_running_loop()
-        next_in = None
-        if self.next_run_at is not None:
-            next_in = max(0, round(self.next_run_at - loop.time()))
         return {
             "enabled": self.enabled,
             "interval_sec": self.interval,
             "busy": self.busy,
             "current": self.current,
             "last_run_at": self.last_run_at,
-            "next_run_in_sec": next_in,
+            "next_run_in_sec": self.next_run_in_sec(),
             "last_error": self.last_error,
             "started_reviews": self.started_reviews,
             "max_auto_reviews_per_day": settings.max_auto_reviews_per_day,
             "auto_reviews_remaining": self.auto_reviews_remaining(),
             "repos": [s["repo"] for s in self.db.auto_review_repos()],
         }
-
-    async def _loop(self) -> None:
-        loop = asyncio.get_running_loop()
-        while True:
-            await self.tick()
-            self.next_run_at = loop.time() + self.interval
-            self._wake.clear()
-            try:
-                await asyncio.wait_for(self._wake.wait(), timeout=self.interval)
-            except TimeoutError:
-                pass
 
     async def tick(self) -> int:
         """Review every PR in opted-in repos whose current head has no review yet. Returns count."""

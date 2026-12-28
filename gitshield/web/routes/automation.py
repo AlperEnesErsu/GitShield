@@ -41,6 +41,7 @@ async def automation_status(request: Request):
 async def automation_run(request: Request):
     watcher: AutoReviewer = request.app.state.watcher
     if not watcher.enabled:
-        raise HTTPException(409, "Otomatik inceleme kapalı (GITSHIELD_AUTO_REVIEW_INTERVAL=0).")
+        raise HTTPException(409, "Arka plan denetimi kapalı (GITSHIELD_AUTO_REVIEW_INTERVAL=0).")
     watcher.trigger()
+    request.app.state.recipes.trigger()
     return watcher.status()

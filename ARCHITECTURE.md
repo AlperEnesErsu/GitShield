@@ -147,6 +147,11 @@ Geleneksel SAST çözümleri genellikle tüm kod tabanını tarar ve geliştiric
 - **Doğrulayıcı:** İkinci bir LLM geçişi incelemeyi doğrular (doğrulandı / belirsiz / reddedildi); yorumlar kullanıcı onayından sonra GitHub'a gönderilir.
 - **LLM bütçesi (`llm.py`):** Her LLM isteği `BudgetedProvider` üzerinden geçer; son 24 saatteki istekler veritabanından sayılır ve `GITSHIELD_MAX_LLM_CALLS_PER_DAY` aşılırsa istek yapılmaz (`0` = sınırsız).
 - **Otomatik inceleme bütçesi (`automation.py`):** Arka plan izleyicisinin başlatabileceği review sayısı `GITSHIELD_MAX_AUTO_REVIEWS_PER_DAY` ile sınırlanır; elle başlatılanlar sayılmaz.
+- **Hazır otomasyonlar (`recipes.py`):** Bir otomasyon yalnızca *planlar*: ne yapacağını ve nedenini `Step` olarak üretir. Uygulayıp uygulamamaya `RecipeRunner` karar verir. Deneme modunda (`dry`) geçmişe "yapardı" yazılır; açıkken (`on`) adım önce geçmişte `running` olarak ayrılır, sonra uygulanır.
+  - **Bir kez çalışma:** `recipe_events` tablosundaki benzersiz anahtar (repo, otomasyon, hedef, mod) aynı işi ikinci kez yaptırmaz. Hedef durumu da içerir (`#12@<head sha>`), bu yüzden yeni commit yeni hedeftir. Uygulama iş ortasında kapanırsa adım `failed` olur ve tekrarlanmaz.
+  - **Birleştirme koşulları:** patch/minor sürüm, tüm commit'ler bota ait ve imzası doğrulanmış, CI yeşil ve en çok 7 günlük, GitHub `clean` diyor, statik taramada HIGH/CRITICAL yok. Merge head SHA'sına kilitlidir; repo başına turda bir PR birleşir.
+  - **Zamanlama (`poller.py`):** Otomatik inceleme ile otomasyonlar aynı döngü sınıfını kullanır ama ayrı görevlerdir; uzun süren bir LLM incelemesi otomasyonları bekletmez.
+- **Akış (`flow.py`):** Her açık PR, birleşmesini engelleyen ilk adıma yerleştirilir (`stage_of`). Ek tablo yoktur; GitHub verisi ve yerel review kayıtlarından her istekte hesaplanır.
 - **Akıl yürütme derinliği:** Anthropic için `LLM_EFFORT` (`low`, `medium`, `high`, `xhigh`, `max`; varsayılan `medium`). Geçersiz değerde `medium` kullanılır.
 - **Yedek model:** Gemini'de birincil model zaman aşımına uğrar veya 5xx dönerse `LLM_FALLBACK_MODEL` (varsayılan `gemini-3.5-flash`) denenir.
 - **Yerel sunucu koruması (`security.py`):**
@@ -244,4 +249,5 @@ GitHub Action bu kodları ayırt eder: `1` job'u başarısız yapar, `2` ve diğ
 - **Tedarik zinciri:** `DEPENDENCY` türü tanımlıdır ama kural yoktur.
 - **Doğrulama yok:** Bulunan sırların canlı olup olmadığı kontrol edilmez.
 - **Düzeltmeler:** `--fix` çıktısı öneridir ve uygulanmaz. `--interactive` öneriyi yalnızca kullanıcı onaylarsa dosyaya yazar; hiçbir öneri test edilmez.
+- **Otomasyonlar yalnızca uygulama açıkken çalışır:** Zamanlayıcı GitShield sürecinin içindedir. Başarısız bir birleştirme, PR'a yeni commit gelene kadar yeniden denenmez.
 - **Baseline:** Web review hattı baseline'ı ve `.gitshieldignore`'u yalnızca PR'ın base commit'inden okur; PR'da eklenen kayıtlar o PR'ın incelemesini etkilemez. Düzeltilen bulguların kayıtları otomatik temizlenmez.

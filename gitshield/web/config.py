@@ -82,7 +82,7 @@ class Settings:
         not in ("off", "0", "false", "no")
     )
 
-    # Seconds between auto-review polls of opted-in repos; 0 disables the watcher.
+    # Seconds between background rounds (auto-review and recipes); 0 disables both.
     auto_review_interval: int = field(
         default_factory=lambda: int(os.getenv("GITSHIELD_AUTO_REVIEW_INTERVAL", "300"))
     )
