@@ -18,7 +18,11 @@ import { RepoOverviewSection } from "../components/RepoOverview";
 import { MiniSteps, PrBoard, stageOf } from "../components/PrBoard";
 import { CiBadge, DependencyPanel, RiskBadge } from "../components/insights";
 import { MemoryPanel } from "../components/MemoryPanel";
-import { ExternalIcon, LockIcon } from "../components/icons";
+import { ExternalIcon, LockIcon, PlusIcon } from "../components/icons";
+import { IssueDialog, NewIssueDialog } from "../components/IssueDialogs";
+import { CloneLine } from "../components/LocalClones";
+import { MergeDialog } from "../components/MergeDialog";
+import { RepoSettingsDialog } from "../components/RepoSettingsDialog";
 
 export function RepoPage() {
   const { owner, repo } = useParams();
@@ -42,7 +46,16 @@ export function RepoPage() {
     return () => clearTimeout(t);
   }, [statsPending, overview.loading, overview.reload]);
   const pulls = useAsync(() => api.pulls(fullName), [fullName], `pulls:${fullName}`);
-  const issues = useAsync(() => api.issues(fullName), [fullName], `issues:${fullName}`);
+  const [issueState, setIssueState] = useState<"open" | "closed">("open");
+  const issues = useAsync(() => api.issues(fullName, issueState), [fullName, issueState], `issues:${fullName}:${issueState}`);
+  const options = useAsync(() => api.repoOptions(fullName), [fullName], `options:${fullName}`);
+  const local = useAsync(() => api.local(), [], "local");
+  const clones = (local.data?.clones ?? []).filter((c) => c.repo?.toLowerCase() === fullName.toLowerCase());
+  const repos = useAsync(() => api.repos(), [], "repos");
+  const listed = repos.data?.repos.find((r) => r.full_name === fullName);
+  const [dialog, setDialog] = useState<
+    { kind: "merge"; number: number } | { kind: "issue"; number: number } | { kind: "new-issue" } | { kind: "settings" } | null>(null);
+  const closeDialog = () => setDialog(null);
   const drafts = useAsync(() => api.draftIssues(fullName), [fullName], `draftIssues:${fullName}`);
   const settings = useAsync(() => api.repoSettings(fullName), [fullName], `repoSettings:${fullName}`);
   const saveSettings = async (patch: { auto_review?: boolean; include_drafts?: boolean }) => {
@@ -174,7 +187,7 @@ export function RepoPage() {
   return (
     <div className="page">
       <nav className="crumbs">
-        <Link to="/">Genel bakış</Link> <span className="sep">/</span> <span>{fullName}</span>
+        <Link to="/">Projeler</Link> <span className="sep">/</span> <span>{fullName}</span>
       </nav>
       <div className="page-head">
         <div>
@@ -196,12 +209,39 @@ export function RepoPage() {
             </div>
           )}
         </div>
-        <a className="btn" href={`https://github.com/${fullName}`} target="_blank" rel="noreferrer">
-          GitHub'da aç <ExternalIcon size={14} />
-        </a>
+        <div className="head-actions">
+          <a className="btn btn-ghost" href={`https://github.com/${fullName}`} target="_blank" rel="noreferrer">
+            GitHub'da aç <ExternalIcon size={14} />
+          </a>
+          {options.data?.can_admin && overview.data && (
+            <button className="btn" onClick={() => setDialog({ kind: "settings" })}>Repo ayarları</button>
+          )}
+          {options.data?.has_issues && !options.data.archived && (
+            <button className="btn btn-primary" onClick={() => setDialog({ kind: "new-issue" })}>
+              <PlusIcon size={14} /> Yeni issue
+            </button>
+          )}
+        </div>
       </div>
 
       {actionError && <ErrorBox error={actionError} />}
+      {listed?.ci === "failure" && (
+        <div className="error-box" role="status">
+          <span>{listed.default_branch} dalında CI kırık{listed.last_commit && `: "${listed.last_commit.message}"`}</span>
+          <a className="btn btn-sm" target="_blank" rel="noreferrer"
+             href={`${listed.url}/actions?query=${encodeURIComponent(`branch:${listed.default_branch}`)}`}>
+            Hatayı aç <ExternalIcon size={12} />
+          </a>
+        </div>
+      )}
+      {clones.length > 0 && (
+        <section className="local-panel" aria-label="Bu bilgisayardaki kopya">
+          {clones.map((c) => (
+            <CloneLine key={c.folder} clone={c} showFolder onUpdated={(next) =>
+              local.setData((prev) => prev && { ...prev, clones: prev.clones.map((x) => (x.folder === next.folder ? next : x)) })} />
+          ))}
+        </section>
+      )}
 
       {settings.data && (
         <div className="settings-row">
@@ -230,7 +270,8 @@ export function RepoPage() {
         <Loading />
       ) : view === "board" ? (
         (pulls.data ?? []).length ? (
-          <PrBoard pulls={pulls.data ?? []} repo={fullName} onStart={startReview} starting={starting} />
+          <PrBoard pulls={pulls.data ?? []} repo={fullName} onStart={startReview} starting={starting}
+                   onMerge={options.data?.can_push ? (p) => setDialog({ kind: "merge", number: p.number }) : undefined} />
         ) : (
           <div className="empty">Bu repoda açık PR yok.</div>
         )
@@ -250,6 +291,23 @@ export function RepoPage() {
                          repo={fullName} pulls={pulls.data} onDone={() => { pulls.reload(); drafts.reload(); }} />
       )}
 
+      {options.data?.has_issues !== false && (
+        <>
+          <div className="section-head">
+            <h2>Issue'lar {issues.data && <span className="count">{issues.data.length}</span>}</h2>
+            <div className="view-toggle" role="radiogroup" aria-label="Issue durumu">
+              {([["open", "Açık"], ["closed", "Kapalı"]] as const).map(([v, text]) => (
+                <button key={v} role="radio" aria-checked={issueState === v} className={issueState === v ? "on" : ""}
+                        onClick={() => setIssueState(v)}>{text}</button>
+              ))}
+            </div>
+          </div>
+          {issues.error ? <ErrorBox error={issues.error} onRetry={issues.reload} />
+            : !issues.data ? <Loading rows={2} />
+            : <IssuesTable issues={issues.data} state={issueState} onOpen={(n) => setDialog({ kind: "issue", number: n })} />}
+        </>
+      )}
+
       <div className="section-head"><h2>Repo özeti</h2></div>
       <RepoOverviewSection overview={overview.data} error={overview.error} pulls={pulls.data}
                            onRetry={overview.reload} />
@@ -263,20 +321,26 @@ export function RepoPage() {
         update={(issue) => drafts.setData((list) => list?.map((d) => (d.id === issue.id ? issue : d)))}
       />
 
-      <Collapsible title="GitHub issue'ları" count={issues.data?.length} hint="açık">
-        {issues.error ? (
-          <ErrorBox error={issues.error} onRetry={issues.reload} />
-        ) : issues.loading && !issues.data ? (
-          <Loading />
-        ) : (
-          <IssuesTable issues={issues.data ?? []} />
-        )}
-      </Collapsible>
+      {dialog?.kind === "merge" && (
+        <MergeDialog repo={fullName} number={dialog.number} onClose={closeDialog}
+                     onMerged={() => { pulls.reload(); overview.reload(); repos.reload(); }} />
+      )}
+      {dialog?.kind === "issue" && (
+        <IssueDialog repo={fullName} number={dialog.number} options={options.data} onClose={closeDialog} onChanged={issues.reload} />
+      )}
+      {dialog?.kind === "new-issue" && (
+        <NewIssueDialog repo={fullName} options={options.data} onClose={closeDialog}
+                        onCreated={() => { setIssueState("open"); issues.reload(); }} />
+      )}
+      {dialog?.kind === "settings" && overview.data && (
+        <RepoSettingsDialog overview={overview.data} onClose={closeDialog}
+                            onSaved={() => { overview.reload(); options.reload(); repos.reload(); }} />
+      )}
     </div>
   );
 }
 
-function IssuesTable({ issues }: { issues: Issue[] }) {
+function IssuesTable({ issues, state, onOpen }: { issues: Issue[]; state: "open" | "closed"; onOpen: (n: number) => void }) {
   const columns: Column<Issue>[] = [
     { key: "number", header: "#", width: "64px", sortValue: (i) => i.number,
       render: (i) => <span className="mono muted">#{i.number}</span> },
@@ -286,9 +350,7 @@ function IssuesTable({ issues }: { issues: Issue[] }) {
       sortValue: (i) => i.title.toLowerCase(),
       render: (i) => (
         <div className="cell-main">
-          <a href={i.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>
-            {i.title}
-          </a>
+          <button className="link-btn" onClick={(e) => { e.stopPropagation(); onOpen(i.number); }}>{i.title}</button>
           {i.labels.length > 0 && (
             <div className="cell-sub">
               {i.labels.map((l) => (
@@ -309,8 +371,8 @@ function IssuesTable({ issues }: { issues: Issue[] }) {
       render: (i) => <span className="muted">{timeAgo(i.updated_at)}</span> },
   ];
   return (
-    <DataTable rows={issues} columns={columns} rowKey={(i) => i.number}
-               initialSort={{ key: "updated", dir: "desc" }} empty="Açık issue yok." />
+    <DataTable rows={issues} columns={columns} rowKey={(i) => i.number} onRowClick={(i) => onOpen(i.number)}
+               initialSort={{ key: "updated", dir: "desc" }} empty={state === "open" ? "Açık issue yok." : "Kapalı issue yok."} />
   );
 }
 

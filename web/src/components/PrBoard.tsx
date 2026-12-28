@@ -37,11 +37,13 @@ export function MiniSteps({ stage }: { stage: Stage }) {
   );
 }
 
-export function PrBoard({ pulls, repo, onStart, starting }: {
+export function PrBoard({ pulls, repo, onStart, starting, onMerge }: {
   pulls: PullSummary[];
   repo: string;
   onStart: (p: PullSummary) => void;
   starting: number | null;
+  /** Left out when the user may not merge in this repository. */
+  onMerge?: (p: PullSummary) => void;
 }) {
   const groups = new Map<Stage, PullSummary[]>(STAGES.map((s) => [s.key, []]));
   for (const p of pulls) groups.get(stageOf(p))!.push(p);
@@ -85,12 +87,17 @@ export function PrBoard({ pulls, repo, onStart, starting }: {
                       {p.review.open_comments > 0 && <span className="muted small">{p.review.open_comments} yorum</span>}
                     </>
                   )}
-                  {(stage.key === "todo" || stage.key === "failed") && (
-                    <button className="btn btn-sm" style={{ marginLeft: "auto" }} disabled={starting !== null}
-                            onClick={(e) => { e.preventDefault(); onStart(p); }}>
-                      {starting === p.number ? <span className="spinner" /> : "İncele"}
-                    </button>
-                  )}
+                  <span className="board-card-actions">
+                    {(stage.key === "todo" || stage.key === "failed") && (
+                      <button className="btn btn-sm" disabled={starting !== null}
+                              onClick={(e) => { e.preventDefault(); onStart(p); }}>
+                        {starting === p.number ? <span className="spinner" /> : "İncele"}
+                      </button>
+                    )}
+                    {onMerge && !p.draft && (
+                      <button className="btn btn-sm" onClick={(e) => { e.preventDefault(); onMerge(p); }}>Birleştir</button>
+                    )}
+                  </span>
                 </div>
               </Link>
             ))}

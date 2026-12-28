@@ -91,6 +91,9 @@ class Settings:
         default_factory=lambda: os.getenv("GITSHIELD_REVIEW_LANGUAGE", "Turkish")
     )
 
+    # Folder whose direct subfolders are the user's git clones; empty hides local clone status.
+    projects_dir: str = field(default_factory=lambda: os.getenv("GITSHIELD_PROJECTS_DIR", "").strip())
+
     @property
     def llm_fallback_model(self) -> str | None:
         return os.getenv("LLM_FALLBACK_MODEL") or DEFAULT_FALLBACK_MODELS.get(self.llm_provider)

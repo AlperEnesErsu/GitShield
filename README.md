@@ -394,7 +394,11 @@ review'u ikinci bir LLM geçişiyle doğrular ve **senin onayınla** PR'a gönde
 | **Metrikler** (`/metrics`) | Merge süresi, açık PR yaşı, SLA'yı aşanlar ve GitShield'ın kendi gecikmeleri. |
 | **CI teşhisi** | Kırık CI'ın günlüğünü okur, bilinen nedenleri (Docker limiti, Dependabot secret'ı, Node sürümü, peer çakışması, audit…) tanır, hedef dalla karşılaştırır ve suçun PR'da mı ortamda mı olduğunu söyler; risk skoru da buna göre ayarlanır. |
 | **Seri ve rozetler** (`/achievements`) | Günlük hedef, seri, XP/seviye, 16 rozet, yeni rozet kutlaması ve 26 haftalık review takvimi. |
-| **Bugün paneli** | Ana sayfada bekleyen işler, seri durumu ve tek bir "sıradaki adım". |
+| **Projeler** (`/`) | Tüm projeler tek panoda: ana dalın CI durumu, açık PR ve issue'lar, 12 haftalık commit nabzı. Kart, nabız ve tablo görünümleri; sayaçlara tıklayınca liste süzülür. |
+| **Yerel kopyalar** | `GITSHIELD_PROJECTS_DIR` ayarlıysa bilgisayardaki klonların dalı, commit edilmemiş dosyaları ve GitHub'dan ne kadar geride olduğu görünür. "Yenile" `git fetch`, "Güncelle" `git pull --ff-only` çalıştırır; commit edilmemiş işin üzerine yazmaz. |
+| **Proje yönetimi** | PR birleştirme (gördüğün commit'e kilitli) ve kapatma, issue açma, yorumlama, etiketleme, atama ve kapatma, repo açıklaması ve arşivleme. |
+| **Aktivite** (`/activity`) | Katkı takvimi, haftalık ritim, katkı türleri ve dil dağılımı. |
+| **Bugün paneli** | Aktivite sayfasında bekleyen işler, seri durumu ve tek bir "sıradaki adım". |
 | **Komut paleti** (`Ctrl+K`) | Repo, bekleyen PR, sayfa ve eylemlere yazarak anında atla. |
 
 ```bash
@@ -420,6 +424,7 @@ Web sunucusu `.env` dosyasını okur. Tüm değişkenler isteğe bağlıdır; va
 | `GITSHIELD_MAX_AUTO_REVIEWS_PER_DAY` | `20` | Otomatik incelemenin son 24 saatte başlatabileceği review sayısı. Elle başlatılan review'lar sayılmaz. `0` = sınırsız. |
 | `GITSHIELD_MAX_DIFF_CHARS` | `150000` | LLM'e gönderilen diff karakter sınırı. Aşan dosyalar atlanmış olarak listelenir. |
 | `GITSHIELD_AUTO_REVIEW_INTERVAL` | `300` | Otomatik inceleme için saniye cinsinden yoklama aralığı. `0` = kapalı. |
+| `GITSHIELD_PROJECTS_DIR` | boş | Git klonlarının bulunduğu klasör (örn. `C:/dev`). Yalnızca doğrudan alt klasörler okunur. Boşsa yerel kopya bilgisi gizlenir. |
 | `GITSHIELD_GAMIFICATION` | `on` | `off` yapılırsa rozetler, XP ve seriler gizlenir. |
 | `GITSHIELD_API_TOKEN` | boş | Ayarlanırsa her `/api` isteği `Authorization: Bearer <token>` başlığı veya `gitshield_token` çerezi ister. Tarayıcı için `http://127.0.0.1:8000/?token=<token>` adresini bir kez açmak yeterlidir (çerez HttpOnly ve SameSite=Strict'tir). |
 | `GITSHIELD_REVIEW_LANGUAGE` | `Turkish` | Reviewer'ın yorumlarını yazacağı dil. |

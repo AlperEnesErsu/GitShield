@@ -3,8 +3,8 @@ from typing import Any
 
 from fastapi import APIRouter, Request
 
-from gitshield.web.insights import pr_insights
-from gitshield.web.routes.deps import db, gh
+from gitshield.web.insights import ci_state, pr_insights
+from gitshield.web.routes.deps import db, gh, issue_json
 
 router = APIRouter()
 
@@ -19,6 +19,9 @@ async def list_repos(request: Request, refresh: bool = False) -> dict[str, Any]:
     repos = []
     for r in data["repos"]:
         s = stats.get(r["nameWithOwner"], {})
+        branch = r["defaultBranchRef"] or {}
+        # A list saved by an older version has no commit in it until the first refresh.
+        commit = branch.get("target") or {}
         repos.append({
             "full_name": r["nameWithOwner"],
             "owner": r["owner"]["login"],
@@ -32,7 +35,10 @@ async def list_repos(request: Request, refresh: bool = False) -> dict[str, Any]:
             "stars": r["stargazerCount"],
             "permission": r["viewerPermission"],
             "language": r["primaryLanguage"],
-            "default_branch": (r["defaultBranchRef"] or {}).get("name"),
+            "default_branch": branch.get("name"),
+            "ci": ci_state((commit.get("statusCheckRollup") or {}).get("state")),
+            "last_commit": {"message": commit["messageHeadline"], "date": commit["committedDate"]}
+            if commit.get("messageHeadline") is not None else None,
             "open_prs": r["pullRequests"]["totalCount"],
             "open_issues": r["issues"]["totalCount"],
             "merged_prs": r["mergedPullRequests"]["totalCount"],
@@ -136,19 +142,7 @@ async def list_pulls(request: Request, owner: str, repo: str, state: str = "open
 
 @router.get("/api/repos/{owner}/{repo}/issues")
 async def list_issues(request: Request, owner: str, repo: str, state: str = "open"):
-    issues = await gh(request).list_issues(owner, repo, state)
-    return [{
-        "number": i["number"],
-        "title": i["title"],
-        "url": i["html_url"],
-        "state": i["state"],
-        "author": i["user"]["login"],
-        "comments": i["comments"],
-        "created_at": i["created_at"],
-        "updated_at": i["updated_at"],
-        "labels": [{"name": label["name"], "color": label["color"]} for label in i["labels"]],
-        "assignees": [a["login"] for a in i["assignees"]],
-    } for i in issues]
+    return [issue_json(i) for i in await gh(request).list_issues(owner, repo, state)]
 
 
 @router.get("/api/repos/{owner}/{repo}/draft-issues")

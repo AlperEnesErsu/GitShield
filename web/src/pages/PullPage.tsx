@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, Review } from "../api";
 import { ExternalIcon } from "../components/icons";
+import { MergeDialog } from "../components/MergeDialog";
 import { ProcessStepper } from "../components/Process";
 import { RiskPanel } from "../components/insights";
 import { CiDiagnosisCard } from "../components/CiDiagnosis";
@@ -61,6 +62,22 @@ export function PullPage() {
     }
   };
 
+  const options = useAsync(() => api.repoOptions(fullName), [fullName], `options:${fullName}`);
+  const [merging, setMerging] = useState(false);
+  const [changing, setChanging] = useState(false);
+  const toggleState = async () => {
+    setChanging(true);
+    setStartError(null);
+    try {
+      await api.setPullState(fullName, prNumber, pr.data?.state === "open" ? "closed" : "open");
+      pr.reload();
+    } catch (e) {
+      setStartError((e as Error).message);
+    } finally {
+      setChanging(false);
+    }
+  };
+
   if (pr.error) return <div className="page"><ErrorBox error={pr.error} onRetry={pr.reload} /></div>;
   if (!pr.data) return <div className="page"><Loading label="PR getiriliyor" /></div>;
   const p = pr.data;
@@ -76,7 +93,7 @@ export function PullPage() {
   return (
     <div className="page">
       <nav className="crumbs">
-        <Link to="/">Genel bakış</Link> <span className="sep">/</span>{" "}
+        <Link to="/">Projeler</Link> <span className="sep">/</span>{" "}
         <Link to={`/r/${fullName}`}>{fullName}</Link> <span className="sep">/</span> <span>#{p.number}</span>
       </nav>
       <div className="page-head">
@@ -84,15 +101,27 @@ export function PullPage() {
           <h1>{p.title}</h1>
           <div className="meta-row">
             <span>{p.author} · #{p.number}</span>
+            {p.merged ? <Badge tone="info">birleştirildi</Badge> : p.state === "closed" && <Badge tone="muted">kapalı</Badge>}
             {p.draft && <Badge tone="muted">taslak</Badge>}
             <span>{p.changed_files} dosya değişti</span>
           </div>
         </div>
         <div className="head-actions">
           <a className="btn btn-ghost" href={p.url} target="_blank" rel="noreferrer">GitHub'da aç <ExternalIcon size={14} /></a>
+          {options.data?.can_push && !p.merged && (
+            <button className="btn" onClick={toggleState} disabled={changing}>
+              {changing ? <span className="spinner" /> : p.state === "open" ? "PR'ı kapat" : "PR'ı yeniden aç"}
+            </button>
+          )}
+          {options.data?.can_push && p.state === "open" && !p.draft && (
+            <button className="btn" onClick={() => setMerging(true)}>Birleştir…</button>
+          )}
         </div>
       </div>
       {startError && <ErrorBox error={startError} />}
+      {merging && (
+        <MergeDialog repo={fullName} number={prNumber} onClose={() => setMerging(false)} onMerged={pr.reload} />
+      )}
 
       <ResultCard pr={p} review={current ?? null} findings={findings} starting={starting}
                   onStart={() => start()} onShowFindings={showFindings} />

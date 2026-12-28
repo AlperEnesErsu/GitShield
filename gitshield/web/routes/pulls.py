@@ -34,6 +34,9 @@ async def get_pull(request: Request, owner: str, repo: str, number: int):
         "state": pr["state"],
         "merged": pr.get("merged", False),
         "draft": pr.get("draft", False),
+        # None while GitHub is still computing it.
+        "mergeable": pr.get("mergeable"),
+        "mergeable_state": pr.get("mergeable_state"),
         "author": pr["user"]["login"],
         "head_ref": pr["head"]["ref"],
         "base_ref": pr["base"]["ref"],
