@@ -41,6 +41,10 @@ class InboxGitHub:
         self.pulls = pulls
         self.reviews = []
         self.stale_pull_reads = 0
+        self.stale_repos = False
+
+    def repos_stale(self):
+        return self.stale_repos
 
     async def list_repos(self, refresh=False):
         return {"login": "me", "repos": [
@@ -86,6 +90,24 @@ def test_inbox_orders_by_urgency(tmp_path, open_db):
     kinds = [(i["kind"], i.get("pr_number")) for i in inbox["items"]]
     assert kinds == [("approve", 2), ("new", 1), ("drafts", None)]
     assert inbox["actionable"] == 3 and inbox["repos_checked"] == 1
+
+
+def test_inbox_built_from_an_older_repo_list_is_marked_stale(tmp_path, open_db):
+    class RefreshingGitHub(InboxGitHub):
+        async def list_pulls(self, owner, repo, state="open", allow_stale=True):
+            # The background refresh finishes while the pull requests are being read.
+            self.stale_repos = False
+            return await super().list_pulls(owner, repo, state, allow_stale)
+
+    db = open_db(tmp_path / "t.db")
+    gh = RefreshingGitHub([make_pull(1, "a")])
+    gh.stale_repos = True
+
+    first = asyncio.run(build_inbox(db, gh))
+    second = asyncio.run(build_inbox(db, gh))
+
+    assert first["stale"] is True, "the repos to check came from the older list"
+    assert second["stale"] is False
 
 
 def test_auto_reviewer_reviews_each_head_once(tmp_path, monkeypatch, open_db):

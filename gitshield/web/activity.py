@@ -98,7 +98,8 @@ def build_activity(viewer: dict[str, Any]) -> dict[str, Any]:
         "login": viewer["login"],
         "from": days[0]["date"] if days else None,
         "to": days[-1]["date"] if days else None,
-        "total": c["contributionCalendar"]["totalContributions"],
+        # Not GitHub's totalContributions: that also counts days before the first one listed here.
+        "total": sum(counts),
         "counts": {
             "commits": c["totalCommitContributions"],
             "prs": c["totalPullRequestContributions"],

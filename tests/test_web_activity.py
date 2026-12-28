@@ -76,6 +76,14 @@ def test_recent_compares_the_last_30_days_with_the_30_before():
     assert a["recent"] == {"days": 30, "current": 90, "previous": 60}
 
 
+def test_total_matches_the_days_shown():
+    # GitHub's own total also counts days before the first one it lists in the calendar.
+    v = viewer([1, 2, 3])
+    v["contributionsCollection"]["contributionCalendar"]["totalContributions"] = 17
+    a = build_activity(v)
+    assert a["total"] == 6 == sum(d["count"] for d in a["days"])
+
+
 def test_short_calendar_has_no_previous_period():
     a = build_activity(viewer([4, 0, 1]))
     assert a["recent"] == {"days": 30, "current": 5, "previous": 0}

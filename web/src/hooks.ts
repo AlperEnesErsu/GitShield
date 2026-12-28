@@ -66,6 +66,27 @@ export function useAsync<T>(loader: () => Promise<T>, deps: unknown[], cacheKey?
   return { data, error, loading, reload, setData };
 }
 
+/**
+ * The server answers at once with its last list and refreshes in the background; ask again
+ * shortly to pick up the fresh one. Capped so a failing refresh does not poll forever.
+ */
+export function useRetryWhileStale(stale: boolean, { loading, reload }: Pick<AsyncState<unknown>, "loading" | "reload">) {
+  const retries = useRef(0);
+  useEffect(() => {
+    if (loading) return;
+    if (!stale) {
+      retries.current = 0;
+      return;
+    }
+    if (retries.current >= 4) return;
+    const t = setTimeout(() => {
+      retries.current++;
+      reload();
+    }, 3000);
+    return () => clearTimeout(t);
+  }, [stale, loading, reload]);
+}
+
 const rtf = new Intl.RelativeTimeFormat("tr", { numeric: "auto" });
 const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
   ["year", 31536000],

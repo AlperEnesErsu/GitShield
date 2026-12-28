@@ -1,6 +1,6 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { api, Inbox, InboxItem } from "./api";
-import { AsyncState, useAsync } from "./hooks";
+import { AsyncState, useAsync, useRetryWhileStale } from "./hooks";
 
 const REFRESH_MS = 60_000;
 const NOTIFY_KEY = "gitshield-desktop-notify";
@@ -28,6 +28,7 @@ function readPref(): boolean {
 export function InboxProvider({ children }: { children: ReactNode }) {
   const inbox = useAsync(() => api.inbox(), [], "inbox");
   const { reload, data } = inbox;
+  useRetryWhileStale(data?.stale === true, inbox);
   const [desktopNotify, setPref] = useState(readPref);
   const seen = useRef<Set<string> | null>(null);
 

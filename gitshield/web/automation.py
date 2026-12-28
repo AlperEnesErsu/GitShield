@@ -54,6 +54,9 @@ def classify(p: dict[str, Any], review: dict[str, Any] | None) -> str:
 async def build_inbox(db: Database, gh: GitHubClient) -> dict[str, Any]:
     """Everything that needs the user's attention across all repositories, most urgent first."""
     repos = (await gh.list_repos())["repos"]
+    # Read now, not at the end: the background refresh may finish while the pulls are loading,
+    # but this answer is still built from the older list. The UI asks again shortly when True.
+    stale = gh.repos_stale()
     active = [r["nameWithOwner"] for r in repos if r["pullRequests"]["totalCount"] and not r["isArchived"]]
     sem = asyncio.Semaphore(MAX_CONCURRENT_REPOS)
 
@@ -101,7 +104,7 @@ async def build_inbox(db: Database, gh: GitHubClient) -> dict[str, Any]:
     if actionable == 0 and not errors and active:
         db.grant_achievement("marker:inbox-zero")
     return {"items": items, "counts": counts, "actionable": actionable, "errors": errors,
-            "repos_checked": len(active)}
+            "repos_checked": len(active), "stale": stale}
 
 
 class AutoReviewer:
