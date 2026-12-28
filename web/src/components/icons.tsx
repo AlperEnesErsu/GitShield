@@ -29,6 +29,18 @@ export const IssueIcon = (p: IconProps) => (
 export const DraftIcon = (p: IconProps) => (
   <Icon {...p}><circle cx="12" cy="12" r="9" strokeDasharray="3.5 2.5" /><path d="M12 8v5" /><circle cx="12" cy="16" r=".6" fill="currentColor" /></Icon>
 );
+export const PlusIcon = (p: IconProps) => (
+  <Icon {...p}><path d="M12 5v14M5 12h14" /></Icon>
+);
+export const DownloadIcon = (p: IconProps) => (
+  <Icon {...p}><path d="M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 20h14" /></Icon>
+);
+export const FolderIcon = (p: IconProps) => (
+  <Icon {...p}><path d="M3 7a2 2 0 012-2h4l2 2.5h8a2 2 0 012 2V17a2 2 0 01-2 2H5a2 2 0 01-2-2V7z" /></Icon>
+);
+export const BranchIcon = (p: IconProps) => (
+  <Icon {...p}><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="8" r="2" /><path d="M6 7v10M18 10c0 4-6 3-11.5 7.2" /></Icon>
+);
 export const StarIcon = (p: IconProps) => (
   <Icon {...p}><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.8l-5.2 2.8 1-5.8-4.3-4.1 5.9-.9L12 3.5z" /></Icon>
 );

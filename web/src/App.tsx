@@ -4,7 +4,7 @@ import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { CommandPalette, PaletteButton } from "./components/CommandPalette";
 import { api } from "./api";
-import { MonitorIcon, MoonIcon, ShieldIcon, SunIcon } from "./components/icons";
+import { MonitorIcon, MoonIcon, SunIcon } from "./components/icons";
 import { useAsync } from "./hooks";
 import { GamificationProvider, ProgressChip, useGamification } from "./gamification";
 import { InboxProvider, useInbox } from "./inbox";
@@ -48,12 +48,13 @@ function Shell() {
       <header className="topbar">
         <div className="topbar-inner">
           <Link to="/" className="brand">
-            <span className="brand-mark"><ShieldIcon size={16} strokeWidth={2.2} /></span>
+            <img src="/logo.svg" alt="" width={28} height={28} />
             <span>GitShield</span>
           </Link>
           <nav className="topnav">
-            <NavLink to="/" end>Genel bakış</NavLink>
+            <NavLink to="/" end>Projeler</NavLink>
             <InboxLink />
+            <NavLink to="/activity">Aktivite</NavLink>
             <NavLink to="/metrics">Metrikler</NavLink>
             {gamificationOn && <NavLink to="/achievements">Başarılar</NavLink>}
           </nav>
@@ -62,9 +63,9 @@ function Shell() {
             <ProgressChip />
             {s && (
               <span className={`pill ${s.llm.provider === "none" ? "pill-warn" : "pill-ok"}`}
-                    title="LLM_PROVIDER / LLM_MODEL ile değiştirilebilir">
+                    title={`${s.llm.model || "LLM yok"} · LLM_PROVIDER / LLM_MODEL ile değiştirilebilir`}>
                 <span className="pill-dot" />
-                {s.llm.provider === "none" ? "Yalnızca tarama" : `${s.llm.provider} · ${s.llm.model}`}
+                {s.llm.provider === "none" ? "Yalnızca tarama" : s.llm.provider}
               </span>
             )}
             <div className="segmented" role="radiogroup" aria-label="Tema">

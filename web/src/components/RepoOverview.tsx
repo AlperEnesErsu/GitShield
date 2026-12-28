@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { PullSummary, RepoOverview } from "../api";
-import { formatBytes, langColor } from "../pages/ReposPage";
+import { formatBytes, langColor } from "./projects";
 import {
   BarRow,
   ChartCard,

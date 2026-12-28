@@ -4,6 +4,7 @@ import hashlib
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -36,7 +37,10 @@ query($cursor: String) {
         viewerPermission
         forkCount
         primaryLanguage { name color }
-        defaultBranchRef { name }
+        defaultBranchRef {
+          name
+          target { ... on Commit { messageHeadline committedDate statusCheckRollup { state } } }
+        }
         languages(first: 6, orderBy: {field: SIZE, direction: DESC}) {
           totalSize
           edges { size node { name color } }
@@ -252,6 +256,19 @@ class GitHubClient:
             del self._read_cache[key]
         for key in [k for k in self._inflight if k[1:3] == (owner, repo)]:
             del self._inflight[key]
+
+    def expire_repos(self, full_name: str | None = None, **changes: Any) -> None:
+        """After a write that changes the repository list: keep answering the cached list, but
+        fetch it again on the next read. ``changes`` are GraphQL fields already known to be new
+        (e.g. ``isArchived=True``), so the cached entry of ``full_name`` is right meanwhile."""
+        if not self._repo_cache:
+            return
+        data = self._repo_cache[1]
+        for repo in data["repos"]:
+            if changes and repo["nameWithOwner"].lower() == (full_name or "").lower():
+                repo.update(changes)
+        self._repo_cache = (float("-inf"), data)
+        self._repo_task = None  # a fetch already running may have read the old state
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -540,7 +557,69 @@ class GitHubClient:
         return [i for i in items if "pull_request" not in i]
 
     async def create_issue(self, owner: str, repo: str, title: str, body: str) -> dict[str, Any]:
-        resp = await self._request(
-            "POST", f"/repos/{owner}/{repo}/issues", json={"title": title, "body": body}
-        )
+        return await self.open_issue(owner, repo, {"title": title, "body": body})
+
+    async def open_issue(self, owner: str, repo: str, fields: dict[str, Any]) -> dict[str, Any]:
+        """``fields``: title, body, labels, assignees."""
+        resp = await self._request("POST", f"/repos/{owner}/{repo}/issues", json=fields)
+        self._changed(owner, repo)
         return resp.json()
+
+    async def get_issue(self, owner: str, repo: str, number: int) -> dict[str, Any]:
+        return (await self._request("GET", f"/repos/{owner}/{repo}/issues/{number}")).json()
+
+    async def issue_comments(self, owner: str, repo: str, number: int) -> list[dict[str, Any]]:
+        return await self._paginate(f"/repos/{owner}/{repo}/issues/{number}/comments", {}, 3)
+
+    async def update_issue(self, owner: str, repo: str, number: int,
+                           fields: dict[str, Any]) -> dict[str, Any]:
+        """``fields``: title, body, state, state_reason, labels, assignees."""
+        resp = await self._request("PATCH", f"/repos/{owner}/{repo}/issues/{number}", json=fields)
+        self._changed(owner, repo)
+        return resp.json()
+
+    async def comment_issue(self, owner: str, repo: str, number: int, body: str) -> dict[str, Any]:
+        resp = await self._request("POST", f"/repos/{owner}/{repo}/issues/{number}/comments",
+                                   json={"body": body})
+        return resp.json()
+
+    # ---- Merging & repository settings -------------------------------------------
+
+    def _changed(self, owner: str, repo: str, **changes: Any) -> None:
+        self.invalidate(owner, repo)
+        self.expire_repos(f"{owner}/{repo}", **changes)
+
+    async def merge_pull(self, owner: str, repo: str, number: int, sha: str, method: str) -> dict[str, Any]:
+        """Merge only if the head is still ``sha`` (what the user looked at); GitHub answers 409 otherwise."""
+        resp = await self._request("PUT", f"/repos/{owner}/{repo}/pulls/{number}/merge",
+                                   json={"sha": sha, "merge_method": method})
+        self._changed(owner, repo)
+        return resp.json()
+
+    async def set_pull_state(self, owner: str, repo: str, number: int, state: str) -> dict[str, Any]:
+        resp = await self._request("PATCH", f"/repos/{owner}/{repo}/pulls/{number}", json={"state": state})
+        self._changed(owner, repo)
+        return resp.json()
+
+    async def delete_branch(self, owner: str, repo: str, branch: str) -> None:
+        await self._request("DELETE", f"/repos/{owner}/{repo}/git/refs/heads/{quote(branch)}")
+
+    async def get_repo(self, owner: str, repo: str) -> dict[str, Any]:
+        async def load() -> dict[str, Any]:
+            return (await self._request("GET", f"/repos/{owner}/{repo}")).json()
+
+        return await self._cached(("repo", owner, repo), VIEWER_TTL_SEC, load)
+
+    async def repo_labels(self, owner: str, repo: str) -> list[dict[str, Any]]:
+        return await self._cached(("labels", owner, repo), VIEWER_TTL_SEC,
+                                  lambda: self._paginate(f"/repos/{owner}/{repo}/labels", {}, 3))
+
+    async def repo_assignees(self, owner: str, repo: str) -> list[dict[str, Any]]:
+        return await self._cached(("assignees", owner, repo), VIEWER_TTL_SEC,
+                                  lambda: self._paginate(f"/repos/{owner}/{repo}/assignees", {}, 2))
+
+    async def update_repo(self, owner: str, repo: str, fields: dict[str, Any]) -> dict[str, Any]:
+        """``fields``: description, homepage, archived."""
+        data = (await self._request("PATCH", f"/repos/{owner}/{repo}", json=fields)).json()
+        self._changed(owner, repo, description=data["description"], isArchived=data["archived"])
+        return data

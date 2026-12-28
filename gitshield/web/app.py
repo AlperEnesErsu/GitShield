@@ -21,10 +21,14 @@ from gitshield.web.routes import (
     draft_issues,
     fix_prs,
     gamification,
+    issues,
+    local,
+    manage,
     memory,
     metrics,
     notifications,
     pulls,
+    pulse,
     repos,
     status,
 )
@@ -100,6 +104,10 @@ app.include_router(activity.router)
 app.include_router(notifications.router)
 app.include_router(automation.router)
 app.include_router(draft_issues.router)
+app.include_router(issues.router)
+app.include_router(manage.router)
+app.include_router(local.router)
+app.include_router(pulse.router)
 
 
 # ---- Frontend -------------------------------------------------------------------------

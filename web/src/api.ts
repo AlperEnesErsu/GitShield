@@ -92,6 +92,9 @@ export interface Repo {
   permission: string;
   language: { name: string; color: string } | null;
   default_branch: string | null;
+  /** Checks on the latest commit of the default branch. */
+  ci: CiState;
+  last_commit: { message: string; date: string } | null;
   open_prs: number;
   open_issues: number;
   merged_prs: number;
@@ -125,6 +128,73 @@ export interface PullSummary extends PrInsights {
     outdated: boolean;
     created_at: string;
   } | null;
+}
+
+export interface IssueComment {
+  id: number;
+  author: string;
+  author_avatar: string | null;
+  body: string;
+  created_at: string;
+  url: string;
+}
+
+export interface IssueDetail extends Issue {
+  body: string;
+  thread: IssueComment[];
+}
+
+export interface IssuePatch {
+  title?: string;
+  body?: string;
+  state?: "open" | "closed";
+  state_reason?: "completed" | "not_planned" | "reopened";
+  labels?: string[];
+  assignees?: string[];
+}
+
+export type MergeMethod = "squash" | "merge" | "rebase";
+
+/** What the user may do in a repository, and the values its forms offer. */
+export interface RepoOptions {
+  can_push: boolean;
+  can_triage: boolean;
+  can_admin: boolean;
+  archived: boolean;
+  has_issues: boolean;
+  merge_methods: MergeMethod[];
+  delete_branch_on_merge: boolean;
+  labels: Label[];
+  assignees: string[];
+}
+
+/** A git clone on this computer. */
+export interface LocalClone {
+  folder: string;
+  path: string;
+  repo: string | null;
+  branch: string | null;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  changes: number;
+  fetched_at: string | null;
+  error: string | null;
+}
+
+/** Commits per project on its default branch, by anyone, for the last 12 weeks. */
+export interface Pulse {
+  /** First day of each 7-day window, oldest first; the last window ends today. */
+  weeks: string[];
+  repos: Record<string, number[]>;
+  /** GitHub has no numbers for these (yet): unknown, not zero. */
+  missing: string[];
+}
+
+export interface LocalStatus {
+  enabled: boolean;
+  root: string | null;
+  clones: LocalClone[];
 }
 
 export interface Issue {
@@ -246,6 +316,9 @@ export interface PullDetail extends PrInsights {
   state: string;
   merged: boolean;
   draft: boolean;
+  /** null while GitHub is still computing it. */
+  mergeable: boolean | null;
+  mergeable_state: string | null;
   author: string;
   head_ref: string;
   base_ref: string;
@@ -549,7 +622,27 @@ export const api = {
     request<{ login: string; repos: Repo[]; stale?: boolean }>("GET", `/repos${refresh ? "?refresh=true" : ""}`),
   overview: (repo: string) => request<RepoOverview>("GET", `${repoPath(repo)}/overview`),
   pulls: (repo: string) => request<PullSummary[]>("GET", `${repoPath(repo)}/pulls`),
-  issues: (repo: string) => request<Issue[]>("GET", `${repoPath(repo)}/issues`),
+  issues: (repo: string, state: "open" | "closed" = "open") =>
+    request<Issue[]>("GET", `${repoPath(repo)}/issues?state=${state}`),
+  issue: (repo: string, n: number) => request<IssueDetail>("GET", `${repoPath(repo)}/issues/${n}`),
+  createIssue: (repo: string, issue: { title: string; body: string; labels: string[]; assignees: string[] }) =>
+    request<Issue>("POST", `${repoPath(repo)}/issues`, issue),
+  patchIssue: (repo: string, n: number, patch: IssuePatch) =>
+    request<Issue>("PATCH", `${repoPath(repo)}/issues/${n}`, patch),
+  commentIssue: (repo: string, n: number, body: string) =>
+    request<IssueComment>("POST", `${repoPath(repo)}/issues/${n}/comments`, { body }),
+  repoOptions: (repo: string) => request<RepoOptions>("GET", `${repoPath(repo)}/options`),
+  patchRepo: (repo: string, patch: { description?: string; homepage?: string; archived?: boolean }) =>
+    request<{ description: string | null; homepage: string | null; archived: boolean }>("PATCH", repoPath(repo), patch),
+  mergePull: (repo: string, n: number, body: { sha: string; method: MergeMethod; delete_branch: boolean }) =>
+    request<{ merged: true; branch_deleted: boolean; branch_error: string | null }>(
+      "POST", `${repoPath(repo)}/pulls/${n}/merge`, body),
+  setPullState: (repo: string, n: number, state: "open" | "closed") =>
+    request<{ state: string }>("POST", `${repoPath(repo)}/pulls/${n}/state`, { state }),
+  pulse: () => request<Pulse>("GET", "/pulse"),
+  local: () => request<LocalStatus>("GET", "/local"),
+  fetchLocal: () => request<LocalStatus>("POST", "/local/fetch"),
+  pullLocal: (folder: string) => request<LocalClone>("POST", `/local/${encodeURIComponent(folder)}/pull`),
   draftIssues: (repo: string) => request<DraftIssue[]>("GET", `${repoPath(repo)}/draft-issues?all=true`),
   pull: (repo: string, n: number) => request<PullDetail>("GET", `${repoPath(repo)}/pulls/${n}`),
   startReview: (repo: string, n: number, full = false) =>

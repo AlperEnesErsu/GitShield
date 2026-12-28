@@ -32,7 +32,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode; resetKey: st
           <pre className="pre state-detail">{this.state.error.message}</pre>
           <div className="head-actions">
             <button className="btn btn-primary" onClick={() => window.location.reload()}>Sayfayı yenile</button>
-            <Link className="btn" to="/">Genel bakışa dön</Link>
+            <Link className="btn" to="/">Projelere dön</Link>
           </div>
         </div>
       </div>
@@ -48,7 +48,7 @@ export function NotFoundPage() {
         <h1>Bu sayfa bulunamadı</h1>
         <p className="muted">Adres yanlış yazılmış ya da sayfa taşınmış olabilir.</p>
         <div className="head-actions">
-          <Link className="btn btn-primary" to="/">Genel bakış</Link>
+          <Link className="btn btn-primary" to="/">Projeler</Link>
           <Link className="btn" to="/inbox">Bekleyenler</Link>
         </div>
       </div>
